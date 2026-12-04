@@ -34,6 +34,8 @@ class CryptoMonitorService:
             intervals=self.config.ingestion_intervals,
             limit=self.config.candle_limit,
         )
+        if feed_result.get("read_only") is not True:
+            raise ValueError("market-data provider must explicitly declare read_only=True")
         quality = inspect_feed_quality(
             feed_result, symbols=self.config.universe,
             intervals=self.config.ingestion_intervals, now=observed_at,

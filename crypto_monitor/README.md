@@ -1,43 +1,34 @@
-# AI CORE Crypto Market Monitor v1.0 — Sprint 0
+# AI CORE Crypto Market Monitor v1.0 — Sprint 1
 
 ## Approved configuration
 - Universe: BTCUSD, ETHUSD, SOLUSD, LINKUSD, XLMUSD, SUIUSD, HYPEUSD.
-- Scheduler target: one cycle every 60 minutes (scheduler is not implemented in Sprint 0).
-- Candle inputs: Binance Spot closed 4h and 1d candles, up to 200 bars per interval.
-- Alert policy: important only. Sprint 0 allowlist: confirmed multi-timeframe trend and sustained relative-strength outperformance vs BTC.
+- Runner cadence: one cycle per UTC hour; duplicate runs within the same hour are suppressed.
+- Ingestion: Binance Spot public OHLCV for 1h, 4h and 1d; maximum 200 candles per pair/interval.
+- Analytics: existing shared analyzer receives closed 4h and 1d candles only. The 1h stream is used for ingestion coverage and gap checks, not technical scoring.
+- Alert policy: important only.
 - Runtime mode: simulation / read-only market data. Order execution is prohibited.
-- Persistence: disabled in Sprint 0. No Supabase migration or connection is included.
+- Persistence: disabled. No Supabase connection or migration is included.
 
-## Reused repository components
-- global_markets.crypto_feed.CryptoWatchlistFeed for Binance public Spot OHLCV.
-- global_markets.market_analysis.analyze_feed for candle freshness and technical indicators.
-- global_markets.alerts.build_technical_alerts for deterministic alert candidates.
+## Sprint 1 components
+- `HourlyMonitorRunner`: immediate run plus UTC-hour aligned loop; one run per hour, with explicit force option for manual validation.
+- `inspect_feed_quality`: maps provider symbols (for example BTCUSDT) back to canonical assets (BTCUSD), counts only closed candles, and reports freshness, duplicates, estimated missing candles and pair coverage.
+- `CryptoMonitorService`: requests all three ingestion intervals, checks their quality, and passes only 4h/1d into the existing shared analytics module. This avoids changing shared production scanner semantics.
 
-No duplicate indicators or exchange adapter are introduced. The monitor wrapper is independently testable through an injected feed.
+## Quality semantics
+A symbol/interval pair is current only when it has at least one fully closed candle, no malformed or duplicate candles, no detected time gaps, and its latest close is within the interval-specific freshness threshold. Missing data remains missing; it is never replaced with zero. Coverage is measured over the 21 requested symbol/interval pairs.
 
-## Data contracts
-The cycle contract is versioned (contract_version=1.0) and carries run ID, UTC timestamps, the exact seven-symbol universe, cycle status, per-interval freshness, analysis results, important alerts, and explicit simulation/order-safety flags. Alert IDs are deterministic dedupe keys derived from the underlying technical rule.
+## Safety boundaries
+No writes, scheduler deployment, notifications, Supabase access, paper-trade ledger, exchange account access or live orders are enabled. The runner is a local process utility only; starting it in production is not part of this sprint.
 
-Statuses: ok (all seven assets have current data), partial (some assets current), rejected (none current), error (reserved for a future runner-level failure envelope).
+## Tests
+Run from repository root:
+```bash
+python -m unittest tests.test_crypto_monitor tests.test_crypto_monitor_sprint1 -v
+```
+Tests use fake feeds, clocks and services; they do not call Binance, Supabase or trading endpoints.
 
-Missing provider data is represented as unavailable/freshness metadata; it is never converted to zero or silently substituted. Technical scores are screening metrics, not investment recommendations.
-
-## Sprint 0 boundaries
-Included: immutable config, provider-neutral payload/alert contracts, service orchestration skeleton, and offline unit tests.
-
-Not included: scheduler/daemon, notification delivery, database schema or writes, dashboard UI, paper-trade order/position ledger, backtesting, deployment, secrets, exchange account access, or live orders.
-
-## Local test
-Run from the repository root:
-
-    python -m unittest tests.test_crypto_monitor -v
-
-Tests use fake feeds and fixed timestamps; they do not call Binance, Supabase, or any trading endpoint.
-
-## Next gates
-1. Review Sprint 0 diff and approve contract/config semantics.
-2. Sprint 1: implement hourly runner and candle-gap/coverage checks.
-3. Sprint 2: add persisted monitor history only after a separately reviewed migration on disposable/local Supabase.
-4. Later: add paper trading as a separate simulation module after the data and signal engine pass validation.
-
-Production deployment and any remote Supabase operation require separate explicit approval.
+## Next validation gates
+1. Execute both test modules in a clean Python environment.
+2. Run one manual read-only market-data cycle and inspect all 21 quality records.
+3. Validate candle-gap behavior across an exchange/API interruption.
+4. Only then consider Sprint 2 scoring/indicator expansion. Database persistence and deployment require separate review and explicit approval.
